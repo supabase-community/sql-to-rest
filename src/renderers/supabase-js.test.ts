@@ -630,6 +630,30 @@ describe('select', () => {
     `)
   })
 
+  test('"or" expression with reserved characters in values', async () => {
+    const sql = stripIndents`
+      select
+        *
+      from
+        books
+      where
+        title = 'Cheese, Salsa' or
+        title = 'Tacos (spicy)'
+    `
+
+    const statement = await processSql(sql)
+    const { code } = await renderSupabaseJs(statement)
+
+    expect(code).toBe(stripIndent`
+      const { data, error } = await supabase
+        .from('books')
+        .select()
+        .or(
+          'title.eq."Cheese, Salsa", title.eq."Tacos (spicy)"',
+        )
+    `)
+  })
+
   test('negated "and" expression', async () => {
     const sql = stripIndents`
       select

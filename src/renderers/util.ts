@@ -98,6 +98,25 @@ export function renderTargets(
 }
 
 /**
+ * Characters that PostgREST treats as syntax inside `in` lists and
+ * logical (`or`/`and`) filter trees.
+ */
+const RESERVED_FILTER_CHARS = /[,()"\\]/
+
+/**
+ * Wraps a filter value in double quotes when it contains a PostgREST
+ * reserved character, escaping embedded quotes and backslashes.
+ *
+ * @see https://docs.postgrest.org/en/stable/references/api/url_grammar.html#reserved-characters
+ */
+export function quoteFilterValue(value: string | number | null) {
+  if (typeof value !== 'string' || !RESERVED_FILTER_CHARS.test(value)) {
+    return value
+  }
+  return `"${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`
+}
+
+/**
  * Renders a filter in PostgREST syntax.
  *
  * @returns A key-value pair that can be used either directly
@@ -107,7 +126,8 @@ export function renderTargets(
 export function renderFilter(
   filter: Filter,
   urlSafe: boolean = true,
-  delimiter = ','
+  delimiter = ',',
+  nested = false
 ): [key: string, value: string] {
   const { type } = filter
   const maybeNot = filter.negate ? 'not.' : ''
@@ -118,17 +138,12 @@ export function renderFilter(
       // Optionally convert '%' to URL-safe '*'
       const value = urlSafe ? filter.value.replaceAll('%', '*') : filter.value
 
-      return [filter.column, `${maybeNot}${filter.operator}.${value}`]
+      return [
+        filter.column,
+        `${maybeNot}${filter.operator}.${nested ? quoteFilterValue(value) : value}`,
+      ]
     } else if (filter.operator === 'in') {
-      const value = filter.value
-        .map((value) => {
-          // If an 'in' value contains a comma, wrap in double quotes
-          if (value.toString().includes(',')) {
-            return `"${value}"`
-          }
-          return value
-        })
-        .join(',')
+      const value = filter.value.map((value) => quoteFilterValue(value)).join(',')
       return [filter.column, `${maybeNot}${filter.operator}.(${value})`]
     } else if (
       filter.operator === 'fts' ||
@@ -137,9 +152,11 @@ export function renderFilter(
       filter.operator === 'wfts'
     ) {
       const maybeConfig = filter.config ? `(${filter.config})` : ''
-      return [filter.column, `${maybeNot}${filter.operator}${maybeConfig}.${filter.value}`]
+      const value = nested ? quoteFilterValue(filter.value) : filter.value
+      return [filter.column, `${maybeNot}${filter.operator}${maybeConfig}.${value}`]
     } else {
-      return [filter.column, `${maybeNot}${filter.operator}.${filter.value}`]
+      const value = nested ? quoteFilterValue(filter.value) : filter.value
+      return [filter.column, `${maybeNot}${filter.operator}.${value}`]
     }
   }
   // Logical operator filter, eg. "or(title.eq.Cheese,title.eq.Salsa)""
@@ -162,7 +179,7 @@ export function renderFilter(
  * @returns A string containing the nested filter.
  */
 export function renderNestedFilter(filter: Filter, urlSafe: boolean = true, delimiter = ',') {
-  const [key, value] = renderFilter(filter, urlSafe, delimiter)
+  const [key, value] = renderFilter(filter, urlSafe, delimiter, true)
   const { type } = filter
 
   if (type === 'column') {
