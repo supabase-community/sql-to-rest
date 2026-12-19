@@ -774,6 +774,59 @@ describe('select', () => {
     expect(fullPath).toBe('/books?or=(title.in.(Cheese,Salsa),description.ilike.*tacos*)')
   })
 
+  test('"or" expression with reserved characters in values', async () => {
+    const sql = stripIndents`
+      select
+        *
+      from
+        books
+      where
+        title = 'Cheese, Salsa'
+        or title = 'Tacos (spicy)'
+    `
+
+    const statement = await processSql(sql)
+    const { method, fullPath } = await renderHttp(statement)
+
+    expect(method).toBe('GET')
+    expect(fullPath).toBe('/books?or=(title.eq.%22Cheese,+Salsa%22,title.eq.%22Tacos+(spicy)%22)')
+  })
+
+  test('"or" expression with a value that looks like another filter', async () => {
+    const sql = stripIndents`
+      select
+        *
+      from
+        books
+      where
+        title = 'x,author.eq.admin'
+        or pages = 1
+    `
+
+    const statement = await processSql(sql)
+    const { method, fullPath } = await renderHttp(statement)
+
+    expect(method).toBe('GET')
+    expect(fullPath).toBe('/books?or=(title.eq.%22x,author.eq.admin%22,pages.eq.1)')
+  })
+
+  test('in operator with quotes, backslashes and parentheses', async () => {
+    const sql = stripIndents`
+      select
+        *
+      from
+        books
+      where
+        title in ('say "hi"', 'a\\b', 'c)')
+    `
+
+    const statement = await processSql(sql)
+    const { method, fullPath } = await renderHttp(statement)
+
+    expect(method).toBe('GET')
+    expect(fullPath).toBe('/books?title=in.(%22say+%5C%22hi%5C%22%22,%22a%5C%5Cb%22,%22c)%22)')
+  })
+
   test('"and" expression with nested "or"', async () => {
     const sql = stripIndents`
       select
