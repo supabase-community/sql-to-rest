@@ -17,12 +17,13 @@ import type {
   AggregateTarget,
   ColumnTarget,
   EmbeddedTarget,
+  Filter,
   JoinedColumn,
   Relations,
   Select,
   Target,
 } from './types.js'
-import { processJsonTarget, renderDataType, renderFields } from './util.js'
+import { processJsonTarget, renderDataType, renderFields, someFilter } from './util.js'
 
 export const supportedAggregateFunctions = ['avg', 'count', 'max', 'min', 'sum']
 
@@ -86,6 +87,10 @@ export function processSelectStatement(stmt: SelectStmt): Select {
 
   const filter = stmt.whereClause ? processWhereClause(stmt.whereClause, relations) : undefined
 
+  if (filter) {
+    applyJoinFilters(filter, relations)
+  }
+
   const sortByColumns =
     stmt.sortClause?.map((sortBy) => {
       if (!('SortBy' in sortBy)) {
@@ -105,6 +110,37 @@ export function processSelectStatement(stmt: SelectStmt): Select {
     filter,
     sorts,
     limit,
+  }
+}
+
+// A PostgREST filter on a left embed only filters its children. In SQL, a WHERE
+// comparison on the joined column also excludes unmatched parent rows.
+function applyJoinFilters(filter: Filter, relations: Relations) {
+  const conditions =
+    filter.type === 'logical' && filter.operator === 'and' && !filter.negate
+      ? filter.values
+      : [filter]
+
+  for (const target of relations.joined) {
+    if (target.joinType !== 'left') continue
+
+    for (const condition of conditions) {
+      if (!someFilter(condition, ({ column }) => column.startsWith(target.relation + '.'))) {
+        continue
+      }
+
+      // IS NULL and disjunctions can retain unmatched rows. A nested embed
+      // also needs its parent joins considered before it can filter the root.
+      if (
+        condition.type !== 'column' ||
+        (condition.operator === 'is' && !condition.negate) ||
+        target.joinedColumns.left.relation !== relations.primary.reference
+      ) {
+        throw new UnsupportedError('Unsupported WHERE condition on a LEFT JOIN')
+      }
+
+      target.joinType = 'inner'
+    }
   }
 }
 

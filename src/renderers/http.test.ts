@@ -1128,6 +1128,59 @@ describe('select', () => {
     expect(fullPath).toBe('/books?select=*,...authors(name)')
   })
 
+  test.each([
+    ["a.name = 'Bob'", 'authors.name=eq.Bob'],
+    ["a.name like 'B%'", 'authors.name=like.B*'],
+    ['a.id in (1, 2)', 'authors.id=in.(1,2)'],
+    ['a.name is not null', 'authors.name=not.is.null'],
+    ["a.name = 'Bob' and books.id > 1", 'authors.name=eq.Bob&id=gt.1'],
+  ])('left join with a null-rejecting predicate: %s', async (where, expected) => {
+    const statement = await processSql(
+      `select * from books left join authors a on books.author_id = a.id where ${where}`
+    )
+    const { fullPath } = await renderHttp(statement)
+
+    expect(fullPath).toBe(`/books?select=*,...authors!inner()&${expected}`)
+  })
+
+  test('a filter on the primary table preserves the left join', async () => {
+    const statement = await processSql(
+      'select * from books left join authors a on books.author_id = a.id where books.id = 1'
+    )
+    const { fullPath } = await renderHttp(statement)
+
+    expect(fullPath).toBe('/books?select=*,...authors()&id=eq.1')
+  })
+
+  test('rejects filters on nested left joins', async () => {
+    await expect(
+      processSql(
+        'select * from books left join authors on books.author_id = authors.id left join editors on authors.editor_id = editors.id where editors.id = 1'
+      )
+    ).rejects.toThrow(/LEFT JOIN/)
+  })
+
+  test.each(['a.id is null', 'not (a.id is not null)', "a.name = 'Bob' or books.id = 1"])(
+    'rejects left join predicates that can retain unmatched rows: %s',
+    async (where) => {
+      await expect(
+        processSql(
+          `select * from books left join authors a on books.author_id = a.id where ${where}`
+        )
+      ).rejects.toThrow(/LEFT JOIN/)
+    }
+  )
+
+  test.each([
+    ['not (title is not null)', 'title=is.null'],
+    ["not (not (title = 'Dune'))", 'title=eq.Dune'],
+  ])('negates a previously negated predicate: %s', async (where, expected) => {
+    const statement = await processSql(`select * from books where ${where}`)
+    const { fullPath } = await renderHttp(statement)
+
+    expect(fullPath).toBe(`/books?${expected}`)
+  })
+
   test('implicit inner join', async () => {
     const sql = stripIndents`
       select
