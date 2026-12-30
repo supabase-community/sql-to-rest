@@ -4,6 +4,16 @@ import { processSql } from '../processor/index.js'
 import { renderSupabaseJs } from './supabase-js.js'
 
 describe('select', () => {
+  test('a filter on a left joined table also filters parent rows', async () => {
+    const statement = await processSql(
+      "select authors.name from books left join authors on books.author_id = authors.id where authors.name = 'Bob'"
+    )
+    const { code } = await renderSupabaseJs(statement)
+
+    expect(code).toContain(".select('...authors!inner(name)')")
+    expect(code).toContain(".eq('authors.name', 'Bob')")
+  })
+
   test('specified columns', async () => {
     const sql = stripIndents`
       select

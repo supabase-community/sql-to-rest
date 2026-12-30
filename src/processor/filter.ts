@@ -386,7 +386,7 @@ export function processWhereClause(expression: Node, relations: Relations): Filt
     const values = expression.BoolExpr.args.map((arg) => processWhereClause(arg, relations))
 
     // The 'not' operator is special - instead of wrapping its child,
-    // we just return the child directly and set negate=true on it.
+    // toggle its negation in case the child is already negated.
     if (operator === 'not') {
       if (values.length > 1) {
         throw new UnsupportedError(
@@ -399,7 +399,7 @@ export function processWhereClause(expression: Node, relations: Relations): Filt
         throw new UnsupportedError(`NOT expression must have a child filter`)
       }
 
-      filter.negate = true
+      filter.negate = !filter.negate
       return filter
     }
 
